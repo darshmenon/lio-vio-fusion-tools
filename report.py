@@ -21,10 +21,12 @@ from scipy.spatial.transform import Rotation as R
 from odom_to_tum import main as extract
 
 
-def load(path, tmin=None):
+def load(path, tmin=None, tmax=None):
     a = np.loadtxt(path)
     if tmin is not None:
         a = a[a[:, 0] >= tmin]
+    if tmax is not None:
+        a = a[a[:, 0] <= tmax]
     return a[:, 0], a[:, 1:4], a[:, 4:8]
 
 
@@ -87,6 +89,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--tmax", type=float, default=0.05)
     ap.add_argument("--title", default="")
+    ap.add_argument("--until", type=float, default=1.0, help="score only poses up to this fraction of ground-truth time (e.g. where a replayed estimate ends)")
     ap.add_argument("--after", type=float, default=0.0, help="score only the last part of the bag: poses after this fraction of ground-truth time (hold-out)")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
@@ -94,7 +97,8 @@ def main():
     extract(a.bag, a.gt, os.path.join(a.out, "gt.tum"))
     gt = load(os.path.join(a.out, "gt.tum"))
     tmin = gt[0][0] + a.after * (gt[0][-1] - gt[0][0]) if a.after > 0 else None
-    gt = load(os.path.join(a.out, "gt.tum"), tmin)
+    tmax = gt[0][0] + a.until * (gt[0][-1] - gt[0][0]) if a.until < 1.0 else None
+    gt = load(os.path.join(a.out, "gt.tum"), tmin, tmax)
     res = {}
     for spec in a.est:
         name, topic = spec.split("=", 1)
@@ -106,7 +110,7 @@ def main():
             f = topic
         else:
             extract(bag, topic, f)
-        est = load(f, tmin) if os.path.getsize(f) else None
+        est = load(f, tmin, tmax) if os.path.getsize(f) else None
         res[name] = score(gt, est, a.tmax) if est is not None and len(est[0]) > 1 else None
 
     lines = [f"# LIO/VIO report {a.title}".rstrip(), "", f"bag: `{a.bag}`  ground truth: `{a.gt}`  match tol: {a.tmax} s", "",
