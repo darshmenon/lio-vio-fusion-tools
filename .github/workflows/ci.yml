@@ -1,0 +1,18 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Parse Python files
+        run: python3 -c "import ast,pathlib; [ast.parse(p.read_text(), str(p)) for p in pathlib.Path('.').rglob('*.py')]"
+
+      - name: Parse shell scripts
+        run: for f in $(git ls-files '*.sh'); do bash -n "$f"; done
