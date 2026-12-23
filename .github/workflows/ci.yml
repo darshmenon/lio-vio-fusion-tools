@@ -16,3 +16,8 @@ jobs:
 
       - name: Parse shell scripts
         run: for f in $(git ls-files '*.sh'); do bash -n "$f"; done
+
+      - name: Unit tests (no ROS)
+        run: |
+          python3 -m pip install numpy scipy matplotlib pytest
+          python3 -m pytest -q tests
