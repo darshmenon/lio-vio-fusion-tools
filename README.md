@@ -4,8 +4,9 @@ fuse sources with honest covariances, and stress-test offline. Everything works 
 
 ## Score
 - `odom_to_tum.py bag topic out.tum` : bag -> TUM trajectory (Odometry or PoseStamped)
+- `tum_check.py f.tum... [--json]` : check TUM files before scoring (time order, gaps, pose jumps, quaternion norm, NaN); `--json` prints the doctor JSON envelope; tests: `python3 -m pytest tests`
 - `eval_traj.sh ref.tum est.tum...` : evo APE/RPE (`T_MAX` sets the time-match tolerance)
-- `report.py --bag B --gt /gt --est name=/topic ... --out DIR [--after 0.5]` : one-step table + trajectory and error plots; `--after` scores a hold-out part; `name=topic@other_bag` or `name=file.tum` for estimates elsewhere
+- `report.py --bag B --gt /gt --est name=/topic ... --out DIR [--after 0.5]` : one-step table + trajectory and error plots; `--after` scores a hold-out part; `name=topic@other_bag` or `name=file.tum` for estimates elsewhere; `--json`, `--max-ape`, `--max-rpe` write `report.json` in the doctor JSON envelope. Both scripts run `tum_check` first and stop on error findings
 
 ## Calibrate
 - `calibrate_covariance.py` : wheel and LIO noise from a bag vs ground truth -> params file for the gate (`--before 0.5` calibrates on the first half only)

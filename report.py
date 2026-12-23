@@ -10,7 +10,9 @@ Each estimate is matched to ground truth by nearest timestamp (within --tmax) an
 (Umeyama, no scale), the same convention as `evo_ape -a`.
 """
 import argparse
+import json
 import os
+import sys
 
 import matplotlib
 matplotlib.use("Agg")
@@ -18,7 +20,44 @@ import matplotlib.pyplot as plt
 import numpy as np
 from scipy.spatial.transform import Rotation as R
 
+import tum_check
 from odom_to_tum import main as extract
+
+ALIGNMENT = "SE3 Umeyama, no scale"
+RPE_WINDOW_M = 1.0
+
+
+def precheck(path):
+    """Abort before scoring when a non-empty TUM file has error findings; print warnings."""
+    if not os.path.getsize(path):
+        return
+    arr, bad = tum_check.load(path)
+    found = tum_check.check(arr, bad)
+    for f in found:
+        print(f"tum_check {f['severity']} {f['code']} {path}: {f['message']}", file=sys.stderr)
+    if any(f["severity"] == "error" for f in found):
+        sys.exit(1)
+
+
+def envelope(res, max_ape=None, max_rpe=None):
+    """Doctor JSON envelope: one finding per source; errors only for limits the caller gave."""
+    findings = []
+    for name, s in res.items():
+        if s is None:
+            findings.append(tum_check.F("NO_MATCHED_POSES", "error", f"{name}: fewer than 10 matched poses", source=name))
+            continue
+        ev = dict(source=name, matched=int(s["n"]), alignment=ALIGNMENT, rpe_window_m=RPE_WINDOW_M)
+        for key, code, limit in (("ape_rmse", "APE_RMSE", max_ape), ("rpe_rmse", "RPE_RMSE", max_rpe)):
+            v = float(s[key])
+            v = None if np.isnan(v) else v
+            over = limit is not None and (v is None or v > limit)
+            shown = "not computable" if v is None else f"{v:.3f} m"
+            findings.append(tum_check.F(code, "error" if over else "info", f"{name}: {code} {shown}",
+                                        value_m=v, limit_m=limit, **ev))
+    code = 1 if any(f["severity"] == "error" for f in findings) else 0
+    out = tum_check.envelope(findings, code)
+    out["tool"] = "lio_report"
+    return out
 
 
 def load(path, tmin=None, tmax=None):
@@ -47,7 +86,7 @@ def umeyama(src, dst):
     return rot, mu_d - rot @ mu_s
 
 
-def rpe(pg, qg, pe, qe, delta=1.0):
+def rpe(pg, qg, pe, qe, delta=RPE_WINDOW_M):
     """Translation RPE over segments of `delta` metres of ground-truth path."""
     d = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(pg, axis=0), axis=1))])
     errs, j = [], 0
@@ -91,10 +130,14 @@ def main():
     ap.add_argument("--title", default="")
     ap.add_argument("--until", type=float, default=1.0, help="score only poses up to this fraction of ground-truth time (e.g. where a replayed estimate ends)")
     ap.add_argument("--after", type=float, default=0.0, help="score only the last part of the bag: poses after this fraction of ground-truth time (hold-out)")
+    ap.add_argument("--json", action="store_true", help="also write OUT/report.json (doctor JSON envelope)")
+    ap.add_argument("--max-ape", type=float, help="APE RMSE limit in metres; above it is an error finding")
+    ap.add_argument("--max-rpe", type=float, help="RPE RMSE limit in metres; above it is an error finding")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
 
     extract(a.bag, a.gt, os.path.join(a.out, "gt.tum"))
+    precheck(os.path.join(a.out, "gt.tum"))
     gt = load(os.path.join(a.out, "gt.tum"))
     tmin = gt[0][0] + a.after * (gt[0][-1] - gt[0][0]) if a.after > 0 else None
     tmax = gt[0][0] + a.until * (gt[0][-1] - gt[0][0]) if a.until < 1.0 else None
@@ -110,10 +153,12 @@ def main():
             f = topic
         else:
             extract(bag, topic, f)
+        precheck(f)
         est = load(f, tmin, tmax) if os.path.getsize(f) else None
         res[name] = score(gt, est, a.tmax) if est is not None and len(est[0]) > 1 else None
 
     lines = [f"# LIO/VIO report {a.title}".rstrip(), "", f"bag: `{a.bag}`  ground truth: `{a.gt}`  match tol: {a.tmax} s", "",
+             f"alignment: {ALIGNMENT}  RPE window: {RPE_WINDOW_M:g} m of ground-truth path", "",
              "| method | matched | path (m) | APE RMSE (m) | APE mean | APE max | end drift (m) | drift % | RPE 1 m RMSE (m) |",
              "|---|---|---|---|---|---|---|---|---|"]
     for n, s in res.items():
@@ -143,5 +188,12 @@ def main():
         fig.savefig(os.path.join(a.out, "ape_time.png"), dpi=130, bbox_inches="tight")
 
 
+    if a.json or a.max_ape is not None or a.max_rpe is not None:
+        out = envelope(res, a.max_ape, a.max_rpe)
+        with open(os.path.join(a.out, "report.json"), "w") as f:
+            json.dump(out, f, indent=2)
+        return out["exit_code"]
+    return 0
+
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
